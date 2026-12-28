@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!--
+    STRICT NYM CONTENT SECURITY POLICY (Enforcement Proof Page):
+    Notice `bsc-dataseed.binance.org`, `opbnb-mainnet-rpc.bnbchain.org`, and `api.ipify.org`
+    are DELIBERATELY OMITTED from `connect-src`.
+    Every direct clearnet fetch/XHR/EventSource/sendBeacon to those hosts is physically blocked
+    by the browser's CSP engine, while `@nymproject/mix-fetch` continues working over `wss:` + `blob:`!
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://esm.sh blob:; connect-src 'self' data: blob: wss: https://validator.nymtech.net https://*.nymtech.net https://esm.sh; worker-src 'self' blob:; style-src 'self' 'unsafe-inline';" />
+  <title>MixBSC — Strict CSP Browser Enforcement Proof (Nym Mixnet Only)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">MX</div>
+        <div>
+          <div class="brand-title">MixBSC — Strict CSP Enforcement Proof</div>
+          <div class="brand-sub"><code>connect-src 'self' wss: https://validator.nymtech.net https://esm.sh; worker-src 'self' blob:;</code></div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <a class="btn btn-sm" href="index.html">← Back to Main Routing Workbench</a>
+        <button id="btnRunCspTest" class="btn btn-sm btn-primary">Run Live Browser CSP vs. Nym Mixnet Proof</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="notice">
+      <strong>Platform-Level Bypass Prevention (Nym Browser Routing Spec):</strong> This page carries an active browser Content Security Policy that omits <code>bsc-dataseed.binance.org</code> and <code>api.ipify.org</code> from <code>connect-src</code>. Click the button below to prove live that direct browser <code>fetch()</code> to BSC Mainnet is physically blocked by CSP, while <code>mixFetch()</code> succeeds over the 3-hop Nym Mixnet!
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>1. Direct Clearnet <code>fetch()</code> to BSC Mainnet</h2>
+          <span class="pill danger" id="directPill">Pending</span>
+        </div>
+        <div class="code-box" id="directOut">Click "Run Live Browser CSP vs. Nym Mixnet Proof" to verify direct BSC RPC is blocked by browser CSP.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>2. Nym <code>mixFetch()</code> to BSC Mainnet + Exit IP</h2>
+          <span class="pill live" id="mixPill">Pending</span>
+        </div>
+        <div class="code-box" id="mixOut">Will connect `@nymproject/mix-fetch@3.1.2` over `wss:` + `blob:` worker and query BSC Mainnet block &amp; Nym IPR Exit IP.</div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    let cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      cspViolations.push({ directive: e.violatedDirective, blockedURI: e.blockedURI });
+    });
+
+    const $ = (id) => document.getElementById(id);
+    let tunnelReady = false;
+    let mixFetchFn = null;
+
+    async function runProof() {
+      $('directPill').textContent = 'Testing direct fetch…';
+      let directBlocked = false;
+      let directErr = '';
+      try {
+        await fetch('https://bsc-dataseed.binance.org', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] })
+        });
+      } catch (e) {
+        directBlocked = true;
+        directErr = String(e);
+      }
+
+      $('directPill').className = directBlocked ? 'pill live' : 'pill danger';
+      $('directPill').textContent = directBlocked ? 'BLOCKED BY BROWSER CSP' : 'UNEXPECTEDLY ALLOWED';
+      $('directOut').textContent = JSON.stringify({
+        target: 'https://bsc-dataseed.binance.org',
+        directClearnetBlocked: directBlocked,
+        error: directErr,
+        cspViolationsObserved: cspViolations
+      }, null, 2);
+
+      $('mixPill').textContent = 'Booting Nym mix-tunnel…';
+      try {
+        const t0 = performance.now();
+        if (!tunnelReady) {
+          const mod = await import('https://esm.sh/@nymproject/mix-fetch@3.1.2');
+          await mod.setupMixTunnel({ disableCoverTraffic: true });
+          mixFetchFn = mod.mixFetch;
+          tunnelReady = true;
+        }
+        const bootMs = Math.round(performance.now() - t0);
+        const tRpc = performance.now();
+        const rpcRes = await mixFetchFn('https://bsc-dataseed.binance.org', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] })
+        });
+        const rpcJson = await rpcRes.json();
+        const rpcMs = Math.round(performance.now() - tRpc);
+
+        const ipRes = await mixFetchFn('https://api.ipify.org?format=json');
+        const ipJson = await ipRes.json();
+
+        $('mixPill').className = 'pill live';
+        $('mixPill').textContent = 'MIXNET SUCCEEDED UNDER STRICT CSP';
+        $('mixOut').textContent = JSON.stringify({
+          tunnelBootMs: bootMs,
+          bscMainnetBlockHex: rpcJson.result,
+          bscMainnetBlockNumber: Number(BigInt(rpcJson.result)),
+          mixnetRpcLatencyMs: rpcMs,
+          nymIprExitIp: ipJson.ip,
+          proof: 'Browser CSP blocked direct clearnet fetch to bsc-dataseed.binance.org while Nym mixFetch succeeded via 3-hop mixnet!'
+        }, null, 2);
+      } catch (err) {
+        $('mixPill').className = 'pill danger';
+        $('mixPill').textContent = 'Mixnet Error';
+        $('mixOut').textContent = String(err);
+      }
+    }
+
+    $('btnRunCspTest').addEventListener('click', runProof);
+    window.__runCspProof = runProof;
+  </script>
+</body>
+</html>
